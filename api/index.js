@@ -73,7 +73,7 @@ async function handleApi(req, res, action, user) {
   if (action === 'bug' || action === 'request') {
     if (!(await limit(`msg:${user}`, 5, 3600))) return fail(res, 'נשלחו יותר מדי הודעות, נסה מאוחר יותר', 429);
     const bug = action === 'bug';
-    await sendMail(A.adminEmail(), bug ? 'דיווח על תקלה' : 'בקשת גישה',
+    await sendMail(A.adminEmails().join(','), bug ? 'דיווח על תקלה' : 'בקשת גישה',
       `מאת: ${user}\nדף: ${String(data.page || '/').slice(0, 200)}\n\n${bug ? String(data.text || '').slice(0, 3000) : 'מבקש הרשאת כניסה.'}`);
     return ok(res);
   }
