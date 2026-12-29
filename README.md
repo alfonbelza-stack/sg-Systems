@@ -11,7 +11,7 @@
 
 | שם | ערך |
 |---|---|
-| ADMIN_EMAIL | המייל שלך (רק הוא מנהל) |
+| ADMIN_EMAIL | מייל המנהל. אפשר כמה, מופרדים בפסיק |
 | SESSION_SECRET | מחרוזת אקראית, לפחות 32 תווים |
 | MAIL_URL | כתובת ה-exec משלב 1 |
 | MAIL_SECRET | אותו ערך משלב 1 |
@@ -27,7 +27,17 @@
 4. ב-Authorized JavaScript origins הוסף את כתובת האתר, למשל `https://my-portal.vercel.app` (בלי / בסוף).
 5. העתק את ה-Client ID למשתנה `GOOGLE_CLIENT_ID` ב-Vercel ובצע Redeploy.
 
+## עדכון מגרסה קודמת
+1. ב-GitHub העלה את כל התיקיות `api`, `lib`, `mail` והקבצים.
+2. **מיילים מעוצבים:** ב-script.google.com החלף את הקוד ב-`mail/Code.gs` החדש, שמור, ואז פריסה > ניהול פריסות > עריכה (עיפרון) > גרסה: **גרסה חדשה** > פריסה. הכתובת נשארת.
+
+## קישור GitHub (בלי אתר פעיל)
+- אפשר להדביק מאגר (`https://github.com/user/repo`), תיקייה (`.../tree/main/folder`) או קובץ (`.../blob/main/page.html`).
+- עובד באתרים סטטיים בלבד (HTML, CSS, JS) עם נתיבים יחסיים (`style.css` ולא `/style.css`). לא מריץ קוד שרת ולא Apps Script.
+- למאגר פרטי: GitHub > Settings > Developer settings > Fine-grained tokens, הרשאת **Contents: Read-only** למאגרים הרלוונטיים בלבד, והוסף ב-Vercel כ-`GITHUB_TOKEN`.
+
 ## חשוב לדעת
+- **רשימה שחורה** פותחת את המערכת לכל אדם בעולם שמתחבר עם מייל, חוץ מהרשומים.
 - **אתרים וסקריפטים חיצוניים:** הפורטל חוסם את הכניסה דרכו בלבד. מי שמכיר את הכתובת המקורית יוכל להיכנס ישירות, לכן צריך להגן גם עליהם.
 - **אתר שלא מוצג בתוך הדף:** יש אתרים שחוסמים הטמעה; לחץ "לא נטען?". ב-Apps Script שלך הוסף ב-doGet:
   `.setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)`
