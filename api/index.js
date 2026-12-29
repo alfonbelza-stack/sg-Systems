@@ -3,6 +3,7 @@ const { cmd, getDb, saveDb } = require('../lib/store');
 const A = require('../lib/auth');
 const V = require('../lib/views');
 const { sendMail } = require('../lib/mail');
+const GH = require('../lib/github');
 
 const EMAIL = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/;
 const clean = (e) => String(e || '').trim().toLowerCase();
@@ -44,11 +45,12 @@ async function handleApi(req, res, action, user) {
     const email = clean(data.email);
     if (!EMAIL.test(email)) return fail(res, 'מייל לא תקין');
     if (!(await limit(`code:${email}`, 3, 600)) || !(await limit(`ip:${ip}`, 10, 3600)) || !(await limit('all', 60, 86400)))
-      return fail(res, 'יותר מדי ניסיונות, נסה מאוחר יותר', 429);
+      return fail(res, 'יותר מדי ניסיונות. המתן 10 דקות, ואם עדיין חסום - שעה', 429);
     const code = String(crypto.randomInt(100000, 1000000));
     await cmd('SET', `otp:${email}`, A.sign(code), 'EX', 600);
     await cmd('DEL', `rl:try:${email}`);
-    await sendMail(email, 'קוד כניסה', `קוד הכניסה שלך: ${code}\nבתוקף ל-10 דקות.`);
+    const { settings } = await getDb();
+    await sendMail(email, 'קוד כניסה', { title: settings.title, heading: 'קוד הכניסה שלך', code, lines: ['הקוד בתוקף ל-10 דקות.', 'אם לא ביקשת קוד, אפשר להתעלם מההודעה.'] });
     return ok(res);
   }
   if (action === 'login') {
@@ -73,8 +75,14 @@ async function handleApi(req, res, action, user) {
   if (action === 'bug' || action === 'request') {
     if (!(await limit(`msg:${user}`, 5, 3600))) return fail(res, 'נשלחו יותר מדי הודעות, נסה מאוחר יותר', 429);
     const bug = action === 'bug';
-    await sendMail(A.adminEmails().join(','), bug ? 'דיווח על תקלה' : 'בקשת גישה',
-      `מאת: ${user}\nדף: ${String(data.page || '/').slice(0, 200)}\n\n${bug ? String(data.text || '').slice(0, 3000) : 'מבקש הרשאת כניסה.'}`);
+    const { settings } = await getDb();
+    const page = String(data.page || '/').slice(0, 200);
+    await sendMail(A.adminEmails().join(','), bug ? 'דיווח על תקלה' : 'בקשת גישה', {
+      title: settings.title,
+      heading: bug ? 'דיווח על תקלה' : 'בקשת גישה',
+      lines: [`מאת: ${user}`, `דף: ${page}`, bug ? String(data.text || '').slice(0, 3000) : 'מבקש הרשאת כניסה.'],
+      button: req.headers.host ? { text: 'מעבר לדף', url: `https://${req.headers.host}${encodeURI(page)}` } : null,
+    });
     return ok(res);
   }
 
@@ -87,44 +95,73 @@ async function handleApi(req, res, action, user) {
     await saveDb(db);
     return ok(res);
   }
+  // שמות ללינק: אותיות, ספרות ומקף, עם אות אחת לפחות
+  const WORD = /^(?=.*\p{L})[\p{L}\p{N}][\p{L}\p{N}-]{0,49}$/u;
+  const word = (v) => String(v || '').trim().toLowerCase();
+
+  if (action === 'addCategory') {
+    const name = String(data.name || '').trim().slice(0, 60);
+    const key = word(data.key);
+    if (!name) return fail(res, 'חסר שם לקטגוריה');
+    if (!WORD.test(key)) return fail(res, 'מילה ללינק לא תקינה: ללא רווחים (אפשר מקף)');
+    if (db.categories.some((c) => c.key === key) || db.items.some((i) => !i.category && i.slug === key))
+      return fail(res, 'המילה הזו כבר בשימוש');
+    db.categories.push({ key, name });
+    await saveDb(db);
+    return ok(res);
+  }
+  if (action === 'deleteCategory') {
+    if (db.items.some((i) => i.category === data.key)) return fail(res, 'יש מערכות בקטגוריה. העבר אותן קודם לקטגוריה אחרת');
+    db.categories = db.categories.filter((c) => c.key !== data.key);
+    await saveDb(db);
+    return ok(res);
+  }
   if (action === 'delete') {
-    db.items = db.items.filter((i) => i.slug !== data.slug);
-    await cmd('DEL', `portal:html:${data.slug}`);
+    db.items = db.items.filter((i) => i.id !== data.id);
+    await cmd('DEL', `portal:html:${data.id}`);
     await saveDb(db);
     return ok(res);
   }
   if (action === 'save') {
     const it = data.item || {};
-    const slug = String(it.slug || '').trim().toLowerCase();
-    // אותיות (עברית/אנגלית), ספרות ומקף. חייבת להיות לפחות אות אחת
-    if (!/^(?=.*\p{L})[\p{L}\p{N}][\p{L}\p{N}-]{0,49}$/u.test(slug))
-      return fail(res, 'סיומת לא תקינה: שם אמיתי בלבד, ללא רווחים (אפשר מקף)');
-    if (db.items.some((i) => i.slug === slug && i.slug !== data.original)) return fail(res, 'הסיומת כבר בשימוש');
-    if (!['site', 'script', 'html'].includes(it.type)) return fail(res, 'סוג לא תקין');
+    const old = data.id ? db.items.find((i) => i.id === data.id) : null;
+    if (data.id && !old) return fail(res, 'המערכת לא נמצאה, רענן את הדף');
+    const slug = word(it.slug);
+    const category = word(it.category);
+    if (!WORD.test(slug)) return fail(res, 'סיומת לא תקינה: שם אמיתי בלבד, ללא רווחים (אפשר מקף)');
+    if (category && !db.categories.some((c) => c.key === category)) return fail(res, 'קטגוריה לא קיימת');
+    if (db.items.some((i) => i !== old && i.category === category && i.slug === slug) ||
+        (!category && db.categories.some((c) => c.key === slug))) return fail(res, 'הסיומת כבר בשימוש');
+    const SOURCES = { site: ['url', 'github'], script: ['url'], html: ['file', 'github'] };
+    if (!SOURCES[it.type]?.includes(it.source)) return fail(res, 'שילוב לא תקין של סוג ומקור');
     const item = {
-      slug, type: it.type,
+      id: old ? old.id : crypto.randomUUID(),
+      slug, category, type: it.type, source: it.source,
       name: String(it.name || slug).slice(0, 80),
-      access: ['all', 'extra', 'admin'].includes(it.access) ? it.access : 'admin',
+      access: ['admin', 'black', 'white', 'main'].includes(it.access) ? it.access : 'admin',
       users: emails(it.users),
       url: '',
       icon: String(it.icon || ''),
     };
-    if (item.type === 'html') {
-      const html = data.html || (data.original ? await cmd('GET', `portal:html:${data.original}`) : null);
-      if (!html) return fail(res, 'יש לבחור קובץ HTML');
-      await cmd('SET', `portal:html:${slug}`, html);
+    if (item.source === 'file') {
+      if (data.html) await cmd('SET', `portal:html:${item.id}`, data.html);
+      else if (!old || old.source !== 'file') return fail(res, 'יש לבחור קובץ HTML');
     } else {
       let u;
       try { u = new URL(it.url); } catch { return fail(res, 'כתובת לא תקינה'); }
       if (u.protocol !== 'https:') return fail(res, 'הכתובת חייבת להתחיל ב-https');
       item.url = u.href;
-      if (!item.icon) item.icon = `https://www.google.com/s2/favicons?sz=128&domain=${u.hostname}`;
+      if (item.source === 'github') {
+        const repo = GH.parse(item.url);
+        if (!repo) return fail(res, 'זה לא קישור תקין ל-GitHub');
+        if (!(await GH.file(repo, [repo.entry])))
+          return fail(res, `לא נמצא הקובץ ${repo.entry} ב-GitHub. במאגר פרטי יש להגדיר GITHUB_TOKEN`);
+      } else if (!item.icon) item.icon = `https://www.google.com/s2/favicons?sz=128&domain=${u.hostname}`;
+      await cmd('DEL', `portal:html:${item.id}`);
     }
-    const at = db.items.findIndex((i) => i.slug === data.original);
-    if (at >= 0) db.items[at] = item; else db.items.push(item);
+    if (old) db.items[db.items.indexOf(old)] = item; else db.items.push(item);
     await saveDb(db);
-    if (data.original && (data.original !== slug || item.type !== 'html')) await cmd('DEL', `portal:html:${data.original}`);
-    return ok(res, { slug });
+    return ok(res, { path: V.pathOf(item) });
   }
   return fail(res, 'פעולה לא מוכרת', 404);
 }
@@ -133,7 +170,8 @@ module.exports = async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x');
     const raw = u.searchParams.get('__path');
-    const path = raw !== null ? raw : decodeURIComponent(u.pathname.slice(1));
+    let path = raw !== null ? raw : u.pathname.slice(1);
+    if (/%[0-9a-f]{2}/i.test(path)) path = decodeURIComponent(path);
     const parts = path.split('/').filter(Boolean);
     const user = A.readUser(req);
 
@@ -141,35 +179,47 @@ module.exports = async (req, res) => {
 
     const db = await getDb();
     const admin = A.isAdmin(user);
-    const special = parts[0] === '_raw' || parts[0] === '_download';
-    const slug = (special ? parts[1] : parts[0])?.toLowerCase();
+    const main = A.canMain(db, user);
     const deny = () => send(res, 403, V.denied(db, user, '/' + path));
+    const missing = () => (main ? send(res, 404, V.notFound()) : deny());
 
-    if (!parts.length) {
-      if (!A.canMain(db, user)) return deny();
-      const items = db.items.filter((i) => A.canItem(db, i, user));
-      let html = V.home(db, user, items, admin);
-      if (admin) html += V.adminDialog(db);
-      return send(res, 200, V.page(db.settings.title, html, admin ? V.adminScript(db, '') : ''));
-    }
-
-    const item = db.items.find((i) => i.slug === slug);
-    // דף שלא קיים נראה למי שאינו מורשה כמו דף חסום
-    if (!item) return A.canMain(db, user) ? send(res, 404, V.page('לא נמצא', '<div class="wrap"><div class="card center"><h1>הדף לא נמצא</h1><a href="/">חזרה לדף הבית</a></div></div>')) : deny();
-    if (!A.canItem(db, item, user)) return deny();
-
-    if (special) {
-      if (item.type !== 'html') return send(res, 404, 'not found', 'text/plain');
-      const content = await cmd('GET', `portal:html:${item.slug}`);
-      const headers = parts[0] === '_download'
+    // קבצים: /_raw/id , /_download/id , /_gh/id/path
+    if (['_raw', '_download', '_gh'].includes(parts[0])) {
+      const item = db.items.find((i) => i.id === parts[1]);
+      if (!item) return missing();
+      if (!A.canItem(db, item, user)) return deny();
+      const download = parts[0] === '_download';
+      let content = null, type = 'text/html; charset=utf-8';
+      if (item.source === 'file' && parts[0] !== '_gh') content = await cmd('GET', `portal:html:${item.id}`);
+      else if (item.source === 'github') {
+        const repo = GH.parse(item.url);
+        const file = parts.length > 2 ? parts.slice(2) : [repo.entry];
+        content = await GH.file(repo, file);
+        type = GH.typeOf(file[file.length - 1]);
+      }
+      if (content === null) return send(res, 404, 'not found', 'text/plain');
+      const headers = download
         ? { 'Content-Disposition': `attachment; filename="page.html"; filename*=UTF-8''${encodeURIComponent(item.slug)}.html` }
         : {};
-      return send(res, 200, content || '', 'text/html; charset=utf-8', headers);
+      return send(res, 200, content, type, headers);
     }
 
-    let html = V.viewer(db, item, admin);
-    if (admin) html += V.adminDialog(db);
-    return send(res, 200, V.page(item.name, html, admin ? V.adminScript(db, item.slug) : ''));
+    const lower = parts.map((p) => p.toLowerCase());
+    const category = db.categories.find((c) => c.key === lower[0]);
+
+    // דף הבית או דף קטגוריה
+    if (!parts.length || (category && parts.length === 1)) {
+      if (!main) return deny();
+      const items = db.items.filter((i) => A.canItem(db, i, user) && (!category || i.category === category.key));
+      return send(res, 200, V.home(db, items, admin, category));
+    }
+
+    const item = db.items.find((i) => (category
+      ? parts.length === 2 && i.category === category.key && i.slug === lower[1]
+      : parts.length === 1 && !i.category && i.slug === lower[0]));
+    if (!item) return missing();
+    if (!A.canItem(db, item, user)) return deny();
+    return send(res, 200, V.viewer(db, item, admin, main));
   } catch (e) {
     console.error(e);
     return fail(res, 'שגיאה: ' + e.message, 500);
