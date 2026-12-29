@@ -32,6 +32,7 @@
 2. **מיילים מעוצבים:** ב-script.google.com החלף את הקוד ב-`mail/Code.gs` החדש, שמור, ואז פריסה > ניהול פריסות > עריכה (עיפרון) > גרסה: **גרסה חדשה** > פריסה. הכתובת נשארת.
 
 ## קישור GitHub (בלי אתר פעיל)
+- **חיבור:** הגדרות ראשיות > חיבור GitHub > הדבקת טוקן. אחר כך בוחרים מאגר ודף מרשימה.
 - אפשר להדביק מאגר (`https://github.com/user/repo`), תיקייה (`.../tree/main/folder`) או קובץ (`.../blob/main/page.html`).
 - עובד באתרים סטטיים בלבד (HTML, CSS, JS) עם נתיבים יחסיים (`style.css` ולא `/style.css`). לא מריץ קוד שרת ולא Apps Script.
 - למאגר פרטי: GitHub > Settings > Developer settings > Fine-grained tokens, הרשאת **Contents: Read-only** למאגרים הרלוונטיים בלבד, והוסף ב-Vercel כ-`GITHUB_TOKEN`.
