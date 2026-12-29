@@ -111,6 +111,26 @@ async function handleApi(req, res, action, user) {
   const WORD = /^(?=.*\p{L})[\p{L}\p{N}][\p{L}\p{N}-]{0,49}$/u;
   const word = (v) => String(v || '').trim().toLowerCase();
 
+  if (action === 'ghConnect') {
+    const token = String(data.token || '').trim();
+    if (token) {
+      if (!/^[A-Za-z0-9_]{20,255}$/.test(token)) return fail(res, 'זה לא נראה כמו טוקן של GitHub');
+      const r = await GH.call('/user', token);
+      if (!r.ok) return fail(res, 'GitHub לא קיבל את הטוקן');
+      db.settings.github = (await r.json()).login;
+    } else db.settings.github = '';
+    await GH.setToken(token);
+    await saveDb(db);
+    return ok(res);
+  }
+  if (action === 'ghRepos') {
+    const repos = await GH.repos();
+    return repos ? ok(res, { repos }) : fail(res, 'אין חיבור ל-GitHub. חבר בהגדרות הראשיות');
+  }
+  if (action === 'ghFiles') {
+    const files = await GH.htmlFiles(data.repo);
+    return files ? ok(res, { files }) : fail(res, 'לא הצלחתי לקרוא את המאגר');
+  }
   if (action === 'addCategory') {
     const name = String(data.name || '').trim().slice(0, 60);
     const key = word(data.key);
