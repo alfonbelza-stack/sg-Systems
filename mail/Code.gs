@@ -4,7 +4,7 @@ function doPost(e) {
   var data = JSON.parse(e.postData.contents);
   var secret = PropertiesService.getScriptProperties().getProperty('MAIL_SECRET');
   if (!secret || data.secret !== secret) return reply_({ ok: false });
-  MailApp.sendEmail(data.to, data.subject, data.text);
+  MailApp.sendEmail(data.to, data.subject, data.text, { htmlBody: data.html });
   return reply_({ ok: true });
 }
 
