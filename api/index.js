@@ -33,6 +33,16 @@ async function body(req) {
   return s ? JSON.parse(s) : {};
 }
 
+// שם המערכת בעברית לפי הכתובת
+function systemName(db, path) {
+  const [a, b] = path.split('/').filter(Boolean).map((p) => p.toLowerCase());
+  if (!a) return 'הדף הראשי';
+  const cat = db.categories.find((c) => c.key === a);
+  if (cat && !b) return cat.name;
+  const item = db.items.find((i) => (cat ? i.category === cat.key && i.slug === b : !i.category && i.slug === a));
+  return item ? item.name : 'מערכת לא מוכרת';
+}
+
 async function handleApi(req, res, action, user) {
   // הגנה מפני בקשות מאתרים אחרים
   const origin = req.headers.origin;
@@ -75,13 +85,15 @@ async function handleApi(req, res, action, user) {
   if (action === 'bug' || action === 'request') {
     if (!(await limit(`msg:${user}`, 5, 3600))) return fail(res, 'נשלחו יותר מדי הודעות, נסה מאוחר יותר', 429);
     const bug = action === 'bug';
-    const { settings } = await getDb();
+    const db = await getDb();
+    const { settings } = db;
     const page = String(data.page || '/').slice(0, 200);
-    await sendMail(A.adminEmails().join(','), bug ? 'דיווח על תקלה' : 'בקשת גישה', {
+    const system = systemName(db, page);
+    await sendMail(A.adminEmails().join(','), bug ? `דיווח על תקלה: ${system}` : `בקשה למערכת: ${system}`, {
       title: settings.title,
-      heading: bug ? 'דיווח על תקלה' : 'בקשת גישה',
-      lines: [`מאת: ${user}`, `דף: ${page}`, bug ? String(data.text || '').slice(0, 3000) : 'מבקש הרשאת כניסה.'],
-      button: req.headers.host ? { text: 'מעבר לדף', url: `https://${req.headers.host}${encodeURI(page)}` } : null,
+      heading: bug ? 'דיווח על תקלה' : 'בקשה למערכת',
+      lines: [`מאת: ${user}`, `מערכת: ${system}`, bug ? String(data.text || '').slice(0, 3000) : 'מבקש הרשאת כניסה.'],
+      button: req.headers.host ? { text: 'מעבר למערכת', url: `https://${req.headers.host}${encodeURI(page)}` } : null,
     });
     return ok(res);
   }
